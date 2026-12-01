@@ -1,0 +1,3 @@
+java-stack-trace-disclosure | low | http://127.0.0.1:8083/error.html
+log4shell-version-detection | info | http://127.0.0.1:8082/META-INF/maven/org.apache.logging.log4j/log4j-core/pom.properties
+exposed-phpmyadmin-panel | info | http://127.0.0.1:8081/

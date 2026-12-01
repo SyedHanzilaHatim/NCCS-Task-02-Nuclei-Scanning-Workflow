@@ -1,0 +1,26 @@
+
+id: java-stack-trace-disclosure
+
+info:
+  name: Java Stack Trace Information Disclosure
+  author: syed-hanzila-hatim
+  severity: low
+  description: Detects exposed Java exception messages and internal source-code references in HTTP response bodies.
+  tags: exposure,misconfig,java,information-disclosure
+
+http:
+  - method: GET
+    path:
+      - "{{BaseURL}}/error.html"
+
+    matchers-condition: and
+    matchers:
+      - type: word
+        part: body
+        words:
+          - "java.lang.NullPointerException"
+
+      - type: regex
+        part: body
+        regex:
+          - 'at\s+[\w.$]+\([\w]+\.java:\d+\)'

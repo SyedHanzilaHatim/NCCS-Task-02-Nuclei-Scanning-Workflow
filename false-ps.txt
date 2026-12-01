@@ -1,0 +1,158 @@
+# NCCS Task 02 — False-Positive Analysis and Nuclei Template Tuning Report
+
+**Task:** From a Single Template to a Scanning Workflow  
+**Student:** Syed Hanzila Hatim  
+**Date:** 1 December 2026  
+**Environment:** Ubuntu host with isolated, localhost-only Docker lab  
+**Tools:** Nuclei v3.11.1, httpx v1.12.0, Subfinder v2.17.0, jq, Docker
+
+## 1. Objective
+
+The objective of this task was to develop and validate custom Nuclei templates for detecting exposed administrative panels, potentially vulnerable software versions, and information disclosure. The templates were combined into a repeatable scanning workflow, with findings exported in JSON Lines (JSONL) format for further analysis.
+
+All practical scanning was performed against locally hosted lab services bound to `127.0.0.1`.
+
+## 2. Custom Templates Developed
+
+| Template | Detection category | Severity |
+|---|---|---|
+| `exposed-panel.yaml` | Exposed phpMyAdmin login panel | Info |
+| `log4shell-version.yaml` | Log4j version metadata associated with CVE-2021-44228 | Info |
+| `error-disclosure.yaml` | Java stack trace information disclosure | Low |
+
+### 2.1 Exposed phpMyAdmin Panel
+
+The template identifies an accessible phpMyAdmin login interface by checking for two indicators in the HTTP response:
+
+- The page title contains `phpMyAdmin`.
+- The response body contains `pma_username`.
+
+Both conditions must match because the template uses an AND matcher condition.
+
+**Observed result:** The template successfully detected the phpMyAdmin interface at `http://127.0.0.1:8081/`.
+
+**Interpretation:** The finding indicates that the administrative login interface is accessible. It does not prove authentication bypass, weak credentials, or unauthorized database access.
+
+### 2.2 Log4j Version Detection — CVE-2021-44228
+
+The template requests the exposed Maven metadata file:
+
+`/META-INF/maven/org.apache.logging.log4j/log4j-core/pom.properties`
+
+It checks for the expected Log4j group and artifact identifiers and extracts the version using a regular expression. It then applies a version comparison to identify versions from `2.13.0` up to, but not including, `2.15.0`.
+
+**Observed positive result:** The lab metadata reported Log4j Core version `2.14.1`, and the template generated a finding.
+
+**Observed negative result:** After changing the metadata to version `2.15.0`, the template did not generate a finding. The original `2.14.1` metadata was subsequently restored.
+
+**Interpretation:** Version `2.14.1` falls within the affected version range for CVE-2021-44228. However, exposed metadata alone does not prove that the software is running, that the affected component is loaded, or that the application is exploitable. The template is a version-disclosure indicator, not an exploit verification test. Its configured range is limited to `2.13.0` through `2.14.x`; it does not cover every affected Log4j release.
+
+### 2.3 Java Stack Trace Information Disclosure
+
+The template requests `/error.html` and checks for two indicators:
+
+- The exception string `java.lang.NullPointerException`.
+- A Java stack-trace source reference containing a class, filename, and line number.
+
+Both conditions must match.
+
+**Observed positive result:** The template detected the deliberately exposed Java exception and stack trace at `http://127.0.0.1:8083/error.html`.
+
+**Observed negative result:** The template was tested against `/normal.html`, which did not contain the expected stack-trace indicators. Nuclei completed the scan without reporting a finding.
+
+**Interpretation:** The exposed stack trace reveals internal implementation details, including class names, method names, source filenames, and line numbers. Such information can help an attacker understand application internals. The negative test demonstrates that the template does not report the tested normal page.
+
+## 3. False-Positive Analysis
+
+False positives occur when a scanner reports a security issue even though the observed response does not satisfy the intended security condition.
+
+The following tuning measures were used:
+
+| Template | False-positive risk | Tuning measure |
+|---|---|---|
+| Exposed phpMyAdmin | A generic page or unrelated page may contain one matching word | Require both the phpMyAdmin title and login-field indicator |
+| Log4j version | A metadata file may identify an old version that is not actually used by a running application | Require matching group and artifact identifiers and a version comparison |
+| Java stack trace | A normal page may contain generic error-related wording | Require both a specific Java exception and a stack-trace source reference |
+
+### Negative-test coverage and limitations
+
+- **Java stack trace:** Positive and negative tests were performed. The normal page produced no finding.
+- **Log4j version:** A positive test using `2.14.1` and a negative version-boundary test using `2.15.0` were performed.
+- **phpMyAdmin:** A positive detection was confirmed. A separate negative test against a non-phpMyAdmin page has not yet been documented.
+
+Therefore, the templates have demonstrated useful matching behaviour in the local test cases, but the available evidence does not establish that all possible false positives have been eliminated.
+
+## 4. Scanning Workflow
+
+The local workflow uses httpx to identify responsive HTTP targets before running the custom Nuclei templates.
+
+**Workflow sequence:**
+
+1. Read target URLs from `live-targets.txt`.
+2. Probe the targets using httpx.
+3. Save responsive targets to `httpx-live.txt`.
+4. Scan the responsive targets using the three custom Nuclei templates.
+5. Export findings to `workflow-results.jsonl`.
+6. Use jq to produce a readable summary in `findings-summary.txt`.
+
+The workflow is automated in `run-workflow.sh`.
+
+### Workflow command
+
+```bash
+./run-workflow.sh
+```
+
+### Output files
+
+| File | Purpose |
+|---|---|
+| `live-targets.txt` | Local target list |
+| `httpx-live.txt` | Responsive HTTP targets |
+| `workflow-results.jsonl` | Structured Nuclei findings |
+| `findings-summary.txt` | Readable findings summary |
+| `run-workflow.sh` | Repeatable scanning workflow |
+
+## 5. Workflow Results
+
+The combined scan generated three findings:
+
+| Finding | Severity | Local endpoint |
+|---|---|---|
+| Log4j version metadata | Info | `127.0.0.1:8082` |
+| Java stack trace disclosure | Low | `127.0.0.1:8083/error.html` |
+| Exposed phpMyAdmin panel | Info | `127.0.0.1:8081` |
+
+The JSONL output contained three records. The same three detections were reproduced using the httpx-generated target list.
+
+The findings were also converted into a readable summary using jq.
+
+## 6. Subfinder and Reconnaissance Limitation
+
+Subfinder v2.17.0 was installed and its version and help output were verified.
+
+External subdomain enumeration was not performed because no authorized external domain was available for this exercise. Consequently, the practical workflow demonstrated in the lab was:
+
+**Local target list → httpx → Nuclei → JSONL → jq summary**
+
+This is a local adaptation of the requested reconnaissance-to-scanning workflow. It should not be represented as a completed external Subfinder → httpx → Nuclei scan.
+
+## 7. Limitations
+
+1. All targets were local Docker lab services, not production systems.
+2. The Log4j exercise exposed Maven metadata; it did not run or exploit a vulnerable Log4j application.
+3. The phpMyAdmin template was not subjected to a documented negative test.
+4. The Java stack-trace negative test covered the configured normal page, not every possible response.
+5. The Log4j template covers only the configured version range.
+6. No credential guessing, exploitation, or unauthorized external scanning was performed.
+7. The results demonstrate template matching and workflow operation, not a comprehensive security assessment.
+
+## 8. Conclusion
+
+Three custom Nuclei templates were developed and tested against isolated local services. Positive detections were obtained for an exposed phpMyAdmin interface, Log4j version metadata, and Java stack trace information disclosure.
+
+Negative testing demonstrated that the Java stack-trace template did not match the tested normal page and that the Log4j template did not match the tested `2.15.0` version boundary.
+
+The templates were combined into a repeatable httpx-to-Nuclei workflow. Findings were exported in JSONL format and summarized using jq.
+
+The task demonstrates practical understanding of custom template development, response matching, version-based detection, false-positive reduction, reconnaissance preparation, structured output, and workflow automation.

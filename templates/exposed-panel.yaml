@@ -1,0 +1,22 @@
+id: exposed-phpmyadmin-panel
+info:
+  name: Exposed phpMyAdmin Login Panel
+  author: syed-hanzila-hatim
+  severity: info
+  description: Detects an accessible phpMyAdmin login interface.
+  tags: exposure,panel,phpmyadmin,misconfig
+http:
+  - method: GET
+    path:
+      - "{{BaseURL}}/"
+    matchers-condition: and
+    matchers:
+      - type: word
+        part: body
+        words:
+          - '<title>phpMyAdmin</title>'
+
+      - type: word
+        part: body
+        words:
+          - 'pma_username'
